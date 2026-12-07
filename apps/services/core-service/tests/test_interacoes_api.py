@@ -147,3 +147,61 @@ def test_avaliacao_rejeita_nota_fora_do_intervalo(client, db_session, monkeypatc
     )
     assert response.status_code == 422
     assert db_session.query(Avaliacao).count() == 0
+
+
+def test_usuario_pode_cancelar_propria_reserva_futura(client, db_session, monkeypatch):
+    monkeypatch.setattr("app.api.v1.interacoes.registrar_evento", AsyncMock())
+    hotel, quarto = criar_hotel_com_quarto(db_session)
+    usuario = db_session.query(Usuario).filter_by(email="cliente@hotel.com").first()
+    checkin = date.today() + timedelta(days=5)
+    reserva = Reserva(
+        usuario_id=usuario.id,
+        hotel_id=hotel.id,
+        quarto_id=quarto.id,
+        data_checkin=checkin,
+        data_checkout=checkin + timedelta(days=2),
+        adultos=1,
+        criancas=0,
+        status="pendente",
+        valor_total=300.0,
+    )
+    db_session.add(reserva)
+    db_session.commit()
+    headers = {"Authorization": f"Bearer {token_cliente(client)}"}
+
+    response = client.patch(
+        f"/api/v1/reservas/{reserva.id}/cancelar",
+        headers=headers,
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "cancelada"
+
+
+def test_usuario_nao_pode_cancelar_reserva_que_ja_comecou(client, db_session, monkeypatch):
+    monkeypatch.setattr("app.api.v1.interacoes.registrar_evento", AsyncMock())
+    hotel, quarto = criar_hotel_com_quarto(db_session)
+    usuario = db_session.query(Usuario).filter_by(email="cliente@hotel.com").first()
+    checkin = date.today() - timedelta(days=1)
+    reserva = Reserva(
+        usuario_id=usuario.id,
+        hotel_id=hotel.id,
+        quarto_id=quarto.id,
+        data_checkin=checkin,
+        data_checkout=date.today() + timedelta(days=2),
+        adultos=1,
+        criancas=0,
+        status="confirmada",
+        valor_total=300.0,
+    )
+    db_session.add(reserva)
+    db_session.commit()
+    headers = {"Authorization": f"Bearer {token_cliente(client)}"}
+
+    response = client.patch(
+        f"/api/v1/reservas/{reserva.id}/cancelar",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    assert db_session.query(Reserva).filter_by(id=reserva.id).first().status == "confirmada"
