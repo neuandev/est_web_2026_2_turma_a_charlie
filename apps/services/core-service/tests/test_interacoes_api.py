@@ -164,30 +164,44 @@ def test_avaliacao_exige_hospedagem_concluida(client, db_session, monkeypatch):
 
 
 def test_usuario_nao_pode_avaliar_hotel_duas_vezes(client, db_session, monkeypatch):
-    monkeypatch.setattr('app.api.v1.interacoes.registrar_evento', AsyncMock())
+    monkeypatch.setattr("app.api.v1.interacoes.registrar_evento", AsyncMock())
     hotel, quarto = criar_hotel_com_quarto(db_session)
     usuario = db_session.query(Usuario).filter_by(email="cliente@hotel.com").first()
     checkout = date.today() - timedelta(days=1)
     checkin = checkout - timedelta(days=2)
-    db_session.add(Reserva(
-        usuario_id=usuario.id, hotel_id=hotel.id, quarto_id=quarto.id,
-        data_checkin=checkin, data_checkout=checkout, adultos=1, criancas=0,
-        status="confirmada", valor_total=300.0,
-    ))
-    db_session.add(Avaliacao(
-        usuario_id=usuario.id, hotel_id=hotel.id, nota=4,
-        comentario="Boa hospedagem.",
-    ))
-    db_session.commit()
-    headers = {"Authorization": f"Bearer {token_cliente(client)}"}
-    response = client.post(
-        "/api/v1/avaliacoes",
-        json={"hotel_id": str(hotel.id), "nota": 5, "comentario": "Excelente estadia."},
-        headers=headers,
-    )
-    assert response.status_code == 409
-    assert db_session.query(Avaliacao).filter_by(usuario_id=usuario.id, hotel_id=hotel.id).count() == 1
 
+    reserva = Reserva(
+        usuario_id=usuario.id,
+        hotel_id=hotel.id,
+        quarto_id=quarto.id,
+        data_checkin=checkin,
+        data_checkout=checkout,
+        adultos=1,
+        criancas=0,
+        status="confirmada",
+        valor_total=300.0,
+    )
+    db_session.add(reserva)
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token_cliente(client)}"}
+    payload = {
+        "hotel_id": str(hotel.id),
+        "nota": 5,
+        "comentario": "Excelente estadia.",
+    }
+
+    primeira = client.post("/api/v1/avaliacoes", json=payload, headers=headers)
+    assert primeira.status_code == 201
+
+    segunda = client.post("/api/v1/avaliacoes", json=payload, headers=headers)
+    assert segunda.status_code == 409
+    assert (
+        db_session.query(Avaliacao)
+        .filter_by(usuario_id=usuario.id, hotel_id=hotel.id)
+        .count()
+        == 1
+    )
 
 
 @pytest.mark.parametrize("nota", [0, 6])
