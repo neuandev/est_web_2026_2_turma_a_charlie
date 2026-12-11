@@ -144,12 +144,21 @@ async def confirmar_reserva(
     conflito = db.query(Reserva).filter(
         Reserva.quarto_id == reserva.quarto_id,
         Reserva.id != reserva.id,
-        Reserva.status == 'confirmada',
+        or_(
+            Reserva.status == "confirmada",
+            and_(
+                Reserva.status == "pendente",
+                Reserva.criada_em >= datetime.now(timezone.utc) - timedelta(minutes=30),
+            ),
+        ),
         Reserva.data_checkin < reserva.data_checkout,
         Reserva.data_checkout > reserva.data_checkin,
     ).first()
     if conflito:
-        raise HTTPException(status_code=409, detail='Já existe outra reserva confirmada neste período.')
+        raise HTTPException(
+            status_code=409,
+            detail="Já existe outra reserva ativa neste período.",
+        )
     reserva.status = 'confirmada'
     db.commit()
     db.refresh(reserva)

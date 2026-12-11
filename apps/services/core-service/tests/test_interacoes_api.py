@@ -36,6 +36,14 @@ def token_cliente(client):
     return response.json()["access_token"]
 
 
+def token_admin(client):
+    response = client.post(
+        "/api/v1/auth/login",
+        json={"email": "admin@hotel.com", "senha": "admin123"},
+    )
+    return response.json()["access_token"]
+
+
 def test_criar_reserva_e_impedir_conflito(client, db_session, monkeypatch):
     monkeypatch.setattr('app.api.v1.interacoes.registrar_evento', AsyncMock())
     _, quarto = criar_hotel_com_quarto(db_session)
@@ -58,6 +66,53 @@ def test_criar_reserva_e_impedir_conflito(client, db_session, monkeypatch):
 
     conflito = client.post("/api/v1/reservas", json=payload, headers=headers)
     assert conflito.status_code == 409
+
+
+def test_admin_nao_pode_confirmar_reserva_com_outra_pendente_ativa(
+    client,
+    db_session,
+    monkeypatch,
+):
+    monkeypatch.setattr("app.api.v1.interacoes.registrar_evento", AsyncMock())
+    hotel, quarto = criar_hotel_com_quarto(db_session)
+    usuario = db_session.query(Usuario).filter_by(email="cliente@hotel.com").first()
+    checkin = date.today() + timedelta(days=10)
+    checkout = checkin + timedelta(days=2)
+
+    reserva_alvo = Reserva(
+        usuario_id=usuario.id,
+        hotel_id=hotel.id,
+        quarto_id=quarto.id,
+        data_checkin=checkin,
+        data_checkout=checkout,
+        adultos=1,
+        criancas=0,
+        status="pendente",
+        valor_total=300.0,
+    )
+    outra_reserva = Reserva(
+        usuario_id=usuario.id,
+        hotel_id=hotel.id,
+        quarto_id=quarto.id,
+        data_checkin=checkin + timedelta(days=1),
+        data_checkout=checkout + timedelta(days=1),
+        adultos=1,
+        criancas=0,
+        status="pendente",
+        valor_total=300.0,
+    )
+    db_session.add_all([reserva_alvo, outra_reserva])
+    db_session.commit()
+
+    headers = {"Authorization": f"Bearer {token_admin(client)}"}
+    response = client.patch(
+        f"/api/v1/reservas/{reserva_alvo.id}/confirmar",
+        headers=headers,
+    )
+
+    assert response.status_code == 409
+    db_session.refresh(reserva_alvo)
+    assert reserva_alvo.status == "pendente"
 
 
 def test_favoritos_persistem_na_conta(client, db_session, monkeypatch):
